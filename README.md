@@ -156,3 +156,160 @@ Assets/Resources/Fonts/Font SDF.asset
 - JSON 파싱 실패
 
 실패 원인은 Unity Console에 기록되며 결과 JSON의 `source`가 `convai`, `mock`, 또는 `mock-fallback`으로 표시됩니다.
+
+---
+
+# 남겨진 것들의 방
+
+> 사물을 선택하고 남겨진 흔적을 해석해 하나의 기억 기록으로 완성하는 Convai 기반 전시 키오스크
+
+`RemnantsRoomPrototypeScene`은 사용자가 하나의 사물을 고르고, 표면의 흔적·사용 방식·머문 장소·남은 감정·물건의 의미에 관한 질문에 답하면 그 선택을 분석해 개인화된 기록 보고서를 생성합니다.
+
+![남겨진 것들의 방 시작 화면](Assets/RemnantsRoom/Documentation/Screenshots/01-idle-1.png)
+
+## 체험 흐름
+
+```text
+Idle
+  → 체험 안내
+  → 물건 선택
+  → 특징 질문 5문항
+  → Convai 결과 생성
+  → 기록 보고서
+  → 선택 내용 비교
+```
+
+모든 UI는 씬의 `Canvas` 아래에 미리 배치되어 있으며, `RemnantsRoomFlowController`가 패널 활성 상태와 페이드 전환을 관리합니다.
+
+## 주요 화면과 기능
+
+### 1. 체험 안내
+
+결과가 정답이나 진단이 아니라 사용자의 선택을 바탕으로 구성한 가상의 기록임을 안내합니다.
+
+![체험 안내 화면](Assets/RemnantsRoom/Documentation/Screenshots/02-intro.png)
+
+### 2. 물건 선택
+
+필름 카메라, 작은 열쇠, 접힌 우산, 봉투에 든 편지, 손목시계, 낡은 오르골 중 하나를 선택합니다. 선택한 물건의 ID, 이름, 아이콘은 이후 질문과 결과 화면에 전달됩니다.
+
+![물건 선택 화면](Assets/RemnantsRoom/Documentation/Screenshots/03-object-selection.png)
+
+### 3. 사물 특징 질문
+
+다섯 단계의 질문을 통해 사물에 남은 흔적을 수집합니다.
+
+- 표면에 남은 흔적
+- 사용 방식
+- 오래 머물렀던 장소
+- 사물에 남은 감정
+- 사용자에게 갖는 의미
+
+각 답변은 사용성, 보존성, 이동성, 감정성, 메시지성, 비밀성 점수에 반영됩니다.
+
+![사물 특징 질문 화면](Assets/RemnantsRoom/Documentation/Screenshots/04-feature-test.png)
+
+### 4. Convai 기록 생성
+
+선택한 사물과 답변, 계산된 점수를 `RemnantsStoryPromptBuilder`가 텍스트 프롬프트로 구성하고 `ConvaiPlayer.SendTextMessage`로 전달합니다.
+
+![Convai 결과 생성 대기 화면](Assets/RemnantsRoom/Documentation/Screenshots/05-loading.png)
+
+Loading 화면은 최소 연출 시간이 지나고 결과 생성 Task가 완료될 때까지 유지됩니다. `CharacterTurnCompleted` 이벤트만으로 완료하지 않으며 다음 조건을 모두 만족해야 결과 화면으로 이동합니다.
+
+- Convai 응답에서 완전한 JSON 객체를 찾음
+- 모든 필수 결과 필드가 채워짐
+- 허용된 `storyType` 값임
+- 마지막 transcript 이후 지정된 대기 시간 동안 추가 데이터가 없음
+
+설정 누락, 연결 실패 또는 제한 시간 내 완전한 응답을 받지 못한 경우에만 Mock 생성기로 전환합니다.
+
+### 5. 기록 보고서
+
+Convai 결과를 기록 유형, 제목, 요약, 본문, 마무리 문장과 세 가지 분석 수치로 표시합니다.
+
+![기록 보고서 화면](Assets/RemnantsRoom/Documentation/Screenshots/06-result-report.png)
+
+주요 결과 데이터:
+
+```json
+{
+  "source": "convai_remnants_story_generator",
+  "storyType": "EmotionalEcho",
+  "storyTypeKo": "감정의 잔향",
+  "emotionalLevel": 74,
+  "archiveLevel": 61,
+  "interpretationLevel": 68,
+  "reportTitle": "남겨진 빛의 기록",
+  "shortSentence": "오래 머문 감정이 사물의 표면에서 다시 빛납니다.",
+  "reportBody": "선택과 답변을 바탕으로 생성된 기록 본문",
+  "finalSentence": "이 기록은 당신이 남긴 감정의 작은 보관함입니다.",
+  "visualKeyword": "remnants_archive"
+}
+```
+
+### 6. 선택 내용 비교
+
+처음 선택한 물건과 다섯 문항의 답변을 한 화면에서 다시 보여주어, 결과가 어떤 선택에서 출발했는지 확인할 수 있습니다.
+
+![선택 내용 비교 화면](Assets/RemnantsRoom/Documentation/Screenshots/07-comparison.png)
+
+## Convai 연동 구조
+
+```text
+RemnantsRoomFlowController
+  └─ IRemnantsStoryGenerator
+      ├─ ConvaiRemnantsStoryGenerator
+      │   ├─ RemnantsStoryPromptBuilder
+      │   ├─ ConvaiCharacter / ConvaiPlayer
+      │   ├─ Transcript 스트림 누적
+      │   └─ RemnantsStoryResponseParser
+      └─ MockRemnantsStoryGenerator
+```
+
+`ConvaiRemnantsStoryGenerator`는 원본 LLM transcript와 subtitle transcript를 각각 누적합니다. 스트리밍 도중 중복되는 조각은 제거하며, 전체 필드가 포함된 JSON이 검증된 후에만 결과를 반환합니다.
+
+현재 씬에 설정된 Convai Character ID:
+
+```text
+b474f062-7b5b-11f1-9a3f-42010a7be02f
+```
+
+API Key는 코드나 일반 Inspector 문자열에 저장하지 않고 Convai SDK 설정 창에서 관리해야 합니다.
+
+## 실행 방법
+
+1. Unity `2022.3.62f3`에서 프로젝트를 엽니다.
+2. `Assets/RemnantsRoom/Scenes/RemnantsRoomPrototypeScene.unity`를 엽니다.
+3. Convai SDK 설정에서 API Key가 등록되어 있는지 확인합니다.
+4. `ConvaiIntegrationRoot`의 Character ID와 연결 컴포넌트를 확인합니다.
+5. Play Mode를 시작합니다.
+
+## 주요 스크립트
+
+| 파일 | 역할 |
+|---|---|
+| `RemnantsRoomFlowController.cs` | 패널 전환, 세션 데이터, Loading 및 결과 생성 흐름 |
+| `RemnantsObjectSelectController.cs` | 사물 선택과 아이콘 관리 |
+| `RemnantsFeatureSelectController.cs` | 다섯 문항 진행 및 답변 저장 |
+| `RemnantsScoreCalculator.cs` | 답변별 여섯 가지 성향 점수 계산 |
+| `RemnantsStoryPromptBuilder.cs` | Convai에 전달할 프롬프트 구성 |
+| `ConvaiRemnantsStoryGenerator.cs` | Convai 연결, 메시지 전송, 전체 응답 수집 |
+| `RemnantsStoryResponseParser.cs` | JSON 추출, 필수 필드 검증 및 정규화 |
+| `MockRemnantsStoryGenerator.cs` | Convai 호출 실패 시 로컬 결과 생성 |
+| `RemnantsReportView.cs` | 기록 보고서 출력 |
+| `RemnantsCompareView.cs` | 사용자의 선택과 답변 비교 출력 |
+
+스크립트 경로:
+
+```text
+Assets/RemnantsRoom/Scripts
+```
+
+## 스크린샷
+
+문서용 화면은 다음 경로에 저장되어 있습니다.
+
+```text
+Assets/RemnantsRoom/Documentation/Screenshots
+```
